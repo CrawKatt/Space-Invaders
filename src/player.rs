@@ -1,5 +1,5 @@
 use crate::components::{FromPlayer, Laser, Movable, Player, PlayerInvincible, SpriteSize, Velocity};
-use crate::{GameTextures, PlayerState, WinSize, PLAYER_INVINCIBLE_TIME, PLAYER_LASER_SIZE, PLAYER_RESPAWN_DELAY, PLAYER_SIZE, SPRITE_SCALE, PlayerShootSound};
+use crate::{GameTextures, PlayerState, WinSize, PLAYER_INVINCIBLE_TIME, PLAYER_LASER_SIZE, PLAYER_RESPAWN_DELAY, PLAYER_SIZE, SPRITE_SCALE, PlayerShootSound, movable_system};
 
 use bevy::prelude::*;
 
@@ -10,7 +10,30 @@ impl Plugin for PlayerPlugin {
         app.insert_resource(PlayerState::default())
             .add_systems(Update, player_spawn_system)
             .add_systems(Update, player_keyboard_event_system)
-            .add_systems(Update, player_fire_system);
+            .add_systems(Update, player_fire_system)
+            .add_systems(Update, restrict_border_system.after(movable_system));
+    }
+}
+
+// Evita que el jugador se salga de la pantalla
+fn restrict_border_system(
+    win_size: Res<WinSize>,
+    mut query: Query<(&mut Transform, &SpriteSize), With<Player>>,
+) {
+    if let Ok((mut transform, sprite_size)) = query.single_mut() {
+        let (win_w, win_h) = (win_size.w, win_size.h);
+        let sprite_half_w = (sprite_size.0.x * SPRITE_SCALE) / 2.0;
+        let sprite_half_h = (sprite_size.0.y * SPRITE_SCALE) / 2.0;
+
+        let translation = &mut transform.translation;
+
+        let x_min = -win_w / 2.0 + sprite_half_w;
+        let x_max = win_w / 2.0 - sprite_half_w;
+        translation.x = translation.x.clamp(x_min, x_max);
+
+        let y_min = -win_h / 2.0 + sprite_half_h;
+        let y_max = win_h / 2.0 - sprite_half_h;
+        translation.y = translation.y.clamp(y_min, y_max);
     }
 }
 

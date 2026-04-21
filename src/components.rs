@@ -29,6 +29,9 @@ impl From<(f32, f32)> for SpriteSize {
 
 // region:      --- Player Components ---
 #[derive(Component)]
+pub struct Background;
+
+#[derive(Component)]
 pub struct Player;
 
 #[derive(Component)]

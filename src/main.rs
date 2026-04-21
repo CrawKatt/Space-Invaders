@@ -1,17 +1,13 @@
 use bevy::math::Vec3Swizzles;
 use bevy::prelude::*;
 use bevy::app::AppExit;
-use components::{
-    Enemy, Explosion, ExplosionTimer, ExplosionToSpawn, FromEnemy, FromPlayer, Laser, Movable,
-    Player, SpriteSize, Velocity,
-};
+use bevy::window::{PrimaryWindow, WindowResized};
 use wasm_bindgen::prelude::wasm_bindgen;
+use std::collections::HashSet;
 
+use components::*;
 use enemy::EnemyPlugin;
 use player::PlayerPlugin;
-use std::collections::HashSet;
-use bevy::window::PrimaryWindow;
-use crate::components::PlayerInvincible;
 
 mod components;
 mod enemy;
@@ -136,6 +132,7 @@ pub fn run() {
         .add_systems(Update, explosion_to_spawn_system)
         .add_systems(Update, explosion_animation_system)
         .add_systems(Update, (update_scoreboard_system, close_on_esc))
+        .add_systems(Update, on_window_resize)
         .run();
 }
 
@@ -155,10 +152,12 @@ fn setup_system(
     commands.spawn(Camera2d);
 
     // insertar fondo
-    commands.spawn(Sprite {
-        image: asset_server.load(BACKGROUND_IMAGE),
-        ..default()
-    });
+    commands.spawn((
+        Sprite {
+            image: asset_server.load(BACKGROUND_IMAGE),
+            ..default()
+        }, Background)
+    );
 
     // Scoreboard
     commands.spawn((
@@ -212,7 +211,7 @@ fn setup_system(
     commands.insert_resource(EnemyCount(0));
 }
 
-fn movable_system(
+pub fn movable_system(
     mut commands: Commands,
     win_size: Res<WinSize>,
     mut query: Query<(Entity, &Velocity, &mut Transform, &Movable)>,
@@ -369,5 +368,28 @@ fn update_scoreboard_system(
 ) {
     if let Ok(mut span) = query.single_mut() {
         **span = scoreboard.score.to_string();
+    }
+}
+
+fn on_window_resize(
+    mut win_size: ResMut<WinSize>,
+    mut resize_reader: MessageReader<WindowResized>,
+    mut query: Query<(&mut Transform, &Sprite), With<Background>>,
+    assets: Res<Assets<Image>>,
+) {
+    for e in resize_reader.read() {
+        win_size.w = e.width;
+        win_size.h = e.height;
+
+        for (mut transform, sprite) in query.iter_mut() {
+            if let Some(image) = assets.get(&sprite.image) {
+                let size = image.size_f32();
+                transform.scale = Vec3::new(
+                    win_size.w / size.x,
+                    win_size.h / size.y,
+                    1.0,
+                );
+            }
+        }
     }
 }
