@@ -35,15 +35,17 @@ fn enemy_spawn_system(
         let (x, y) = formation.start;
 
         commands
-            .spawn(SpriteBundle {
-                texture: game_textures.enemy.clone(),
-                transform: Transform {
+            .spawn((
+                Sprite {
+                    image: game_textures.enemy.clone(),
+                    ..default()
+                },
+                Transform {
                     translation: Vec3::new(x, y, 10.),
                     scale: Vec3::new(SPRITE_SCALE, SPRITE_SCALE, 1.),
                     ..Default::default()
                 },
-                ..Default::default()
-            })
+            ))
             .insert(Enemy)
             .insert(formation)
             .insert(SpriteSize::from(ENEMY_SIZE));
@@ -61,19 +63,21 @@ fn enemy_fire_system(
     game_textures: Res<GameTextures>,
     enemy_query: Query<&Transform, With<Enemy>>,
 ) {
-    for &tf in enemy_query.iter() {
+    for tf in enemy_query.iter() {
         let (x, y) = (tf.translation.x, tf.translation.y);
         // añadir laser enemigo
         commands
-            .spawn(SpriteBundle {
-                texture: game_textures.enemy_laser.clone(),
-                transform: Transform {
+            .spawn((
+                Sprite {
+                    image: game_textures.enemy_laser.clone(),
+                    ..default()
+                },
+                Transform {
                     translation: Vec3::new(x, y - 15., 1.), // eje z = profundidad, debe ser 1 para sobrepasar el background
                     rotation: Quat::from_rotation_x(PI),
                     scale: Vec3::new(SPRITE_SCALE, SPRITE_SCALE, 1.),
                 },
-                ..Default::default()
-            })
+            ))
             .insert(Laser)
             .insert(SpriteSize::from(ENEMY_LASER_SIZE))
             .insert(FromEnemy)

@@ -1,6 +1,6 @@
 use bevy::math::Vec3Swizzles;
 use bevy::prelude::*;
-use bevy::sprite::collide_aabb::collide;
+use bevy::app::AppExit;
 use components::{
     Enemy, Explosion, ExplosionTimer, ExplosionToSpawn, FromEnemy, FromPlayer, Laser, Movable,
     Player, SpriteSize, Velocity,
@@ -10,7 +10,6 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use enemy::EnemyPlugin;
 use player::PlayerPlugin;
 use std::collections::HashSet;
-use bevy::render::camera::ScalingMode;
 use bevy::window::PrimaryWindow;
 use crate::components::PlayerInvincible;
 
@@ -18,8 +17,10 @@ mod components;
 mod enemy;
 mod player;
 
-// region:      --- Asset Constants ---
+#[derive(Component)]
+struct ScoreText;
 
+// ... constants ...
 const TIME_STEP: f32 = 1. / 60.;
 const BASE_SPEED: f32 = 500.;
 
@@ -47,13 +48,9 @@ const ENEMY_MAX: u32 = 2;
 const FORMATION_MEMBERS_MAX: u32 = 2;
 const SCOREBOARD_FONT_SIZE: f32 = 40.;
 const SCOREBOARD_TEXT_PADDING: Val = Val::Px(5.0);
-const SCORE_COLOR: Color = Color::rgb(1.0, 0.5, 0.5);
-const TEXT_COLOR: Color = Color::rgb(0.5, 0.5, 0.5);
+const SCORE_COLOR: Color = Color::srgb(1.0, 0.5, 0.5);
+const TEXT_COLOR: Color = Color::srgb(0.5, 0.5, 0.5);
 const BACKGROUND_IMAGE : &str = "background.png";
-
-// endregion:   --- Game Constants ---
-
-// region:     --- Resources ---
 
 #[derive(Resource)]
 struct ExplosionSound(Handle<AudioSource>);
@@ -78,7 +75,8 @@ struct GameTextures {
     player_laser: Handle<Image>,
     enemy: Handle<Image>,
     enemy_laser: Handle<Image>,
-    explosion: Handle<TextureAtlas>,
+    explosion: Handle<TextureAtlasLayout>,
+    explosion_image: Handle<Image>,
 }
 
 #[derive(Resource)]
@@ -110,9 +108,6 @@ impl PlayerState {
         self.last_shot = -1.;
     }
 }
-// endregion:   --- Resources ---
-
-// endregion:   --- Asset Constants ---
 
 fn main() {
     run()
@@ -121,7 +116,7 @@ fn main() {
 #[wasm_bindgen]
 pub fn run() {
     App::new()
-        .insert_resource(ClearColor(Color::rgb(0.04, 0.04, 0.04)))
+        .insert_resource(ClearColor(Color::srgb(0.04, 0.04, 0.04)))
         .insert_resource(Scoreboard { score: 0 })
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -140,90 +135,78 @@ pub fn run() {
         .add_systems(Update, enemy_laser_hit_player_system)
         .add_systems(Update, explosion_to_spawn_system)
         .add_systems(Update, explosion_animation_system)
-        .add_systems(Update, (update_scoreboard_system, bevy::window::close_on_esc))
+        .add_systems(Update, (update_scoreboard_system, close_on_esc))
         .run();
 }
 
 fn setup_system(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    mut texture_atlases: ResMut<Assets<TextureAtlas>>,
+    mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
     query: Query<&Window, With<PrimaryWindow>>,
 ) {
-
-    // insertar sonido de disparo para el jugador
     let player_shoot_sound = asset_server.load(PLAYER_SHOOT_SOUND);
     commands.insert_resource(PlayerShootSound(player_shoot_sound));
 
-    // insertar sonido de explosión
     let explosion_sound = asset_server.load(PLAYER_EXPLOSION_SOUND);
     commands.insert_resource(ExplosionSound(explosion_sound));
 
     // camara del juego
-    let mut camera = Camera2dBundle::default();
-
-    // ajustar la camara al tamaño de la ventana
-    camera.projection.scaling_mode = ScalingMode::Fixed {
-        width: 1920.0,
-        height: 1080.0,
-    };
-
-    // insertar la camara
-    commands.spawn(camera);
+    commands.spawn(Camera2d);
 
     // insertar fondo
-    commands.spawn(SpriteBundle {
-        texture: asset_server.load(BACKGROUND_IMAGE),
+    commands.spawn(Sprite {
+        image: asset_server.load(BACKGROUND_IMAGE),
         ..default()
     });
 
     // Scoreboard
-    commands.spawn(
-        TextBundle::from_sections([
-            TextSection::new(
-                "Score: ",
-                TextStyle {
-                    font_size: SCOREBOARD_FONT_SIZE,
-                    color: TEXT_COLOR,
-                    ..default()
-                },
-            ),
-            TextSection::from_style(TextStyle {
+    commands.spawn((
+        Text::default(),
+        Node {
+            position_type: PositionType::Absolute,
+            top: SCOREBOARD_TEXT_PADDING,
+            left: SCOREBOARD_TEXT_PADDING,
+            ..default()
+        },
+    )).with_children(|parent| {
+        parent.spawn((
+            TextSpan::new("Score: "),
+            TextFont {
                 font_size: SCOREBOARD_FONT_SIZE,
-                color: SCORE_COLOR,
                 ..default()
-            }),
-        ])
-            .with_style(Style {
-                position_type: PositionType::Absolute,
-                top: SCOREBOARD_TEXT_PADDING,
-                left: SCOREBOARD_TEXT_PADDING,
+            },
+            TextColor(TEXT_COLOR),
+        ));
+        parent.spawn((
+            TextSpan::new("0"),
+            TextFont {
+                font_size: SCOREBOARD_FONT_SIZE,
                 ..default()
-            }),
-    );
+            },
+            TextColor(SCORE_COLOR),
+            ScoreText,
+        ));
+    });
 
-    let Ok(primary) = query.get_single() else {
+    let Ok(primary) = query.single() else {
         return;
     };
 
-    let (win_w, win_h) = (primary.width(), primary.height());
-
-    // añadir recurso WinSize
-    let win_size = WinSize { w: win_w, h: win_h };
+    let win_size = WinSize { w: primary.width(), h: primary.height() };
     commands.insert_resource(win_size);
 
-    // añadir recursos de explosiones
     let texture_handle = asset_server.load(EXPLOSION_SHEET);
-    let texture_atlas = TextureAtlas::from_grid(texture_handle, Vec2::new(64., 64.), 4, 4, None, None);
-    let explosion = texture_atlases.add(texture_atlas);
+    let layout = TextureAtlasLayout::from_grid(UVec2::splat(64), 4, 4, None, None);
+    let explosion = texture_atlas_layouts.add(layout);
 
-    // añadir recursos de texturas
     let game_textures = GameTextures {
         player: asset_server.load(PLAYER_SPRITE),
         player_laser: asset_server.load(PLAYER_LASER_SPRITE),
         enemy: asset_server.load(ENEMY_SPRITE),
         enemy_laser: asset_server.load(ENEMY_LASER_SPRITE),
         explosion,
+        explosion_image: texture_handle,
     };
     commands.insert_resource(game_textures);
     commands.insert_resource(EnemyCount(0));
@@ -252,6 +235,19 @@ fn movable_system(
     }
 }
 
+fn collide(a_pos: Vec3, a_size: Vec2, b_pos: Vec3, b_size: Vec2) -> Option<()> {
+    let a_min = a_pos.xy() - a_size / 2.0;
+    let a_max = a_pos.xy() + a_size / 2.0;
+    let b_min = b_pos.xy() - b_size / 2.0;
+    let b_max = b_pos.xy() + b_size / 2.0;
+
+    if a_min.x < b_max.x && a_max.x > b_min.x && a_min.y < b_max.y && a_max.y > b_min.y {
+        Some(())
+    } else {
+        None
+    }
+}
+
 fn player_laser_hit_enemy_system(
     mut commands: Commands,
     mut enemy_count: ResMut<EnemyCount>,
@@ -260,49 +256,19 @@ fn player_laser_hit_enemy_system(
     enemy_query: Query<(Entity, &Transform, &SpriteSize), With<Enemy>>,
 ) {
     let mut despawned_entities: HashSet<Entity> = HashSet::new();
-
-    // iterar sobre todos los lasers del jugador
     for (laser_entity, laser_tf, laser_size) in laser_query.iter() {
-        if despawned_entities.contains(&laser_entity) {
-            continue;
-        }
-
-        let laser_scale = Vec2::from(laser_tf.scale.xy());
-
-        // iterar sobre todos los enemigos
+        if despawned_entities.contains(&laser_entity) { continue; }
+        let laser_scale = laser_tf.scale.xy();
         for (enemy_entity, enemy_tf, enemy_size) in enemy_query.iter() {
-            if despawned_entities.contains(&enemy_entity)
-                || despawned_entities.contains(&laser_entity)
-            {
-                continue;
-            }
-
-            let enemy_scale = Vec2::from(enemy_tf.scale.xy());
-
-            // si el laser colisiona con el enemigo
-            let collision = collide(
-                laser_tf.translation,
-                laser_size.0 * laser_scale,
-                enemy_tf.translation,
-                enemy_size.0 * enemy_scale,
-            );
-
-            // si colisiona, eliminar el laser y el enemigo
-            if let Some(_) = collision {
-                // remover el enemigo
+            if despawned_entities.contains(&enemy_entity) || despawned_entities.contains(&laser_entity) { continue; }
+            let enemy_scale = enemy_tf.scale.xy();
+            if let Some(_) = collide(laser_tf.translation, laser_size.0 * laser_scale, enemy_tf.translation, enemy_size.0 * enemy_scale) {
                 commands.entity(enemy_entity).despawn();
                 despawned_entities.insert(enemy_entity);
                 enemy_count.0 -= 1;
-
-                // remover el laser
                 commands.entity(laser_entity).despawn();
                 despawned_entities.insert(laser_entity);
-
-                // iniciar la animacion de explosion
-                commands
-                    .spawn(ExplosionToSpawn(enemy_tf.translation.clone()));
-
-                // aumentar la puntuación en +1 punto
+                commands.spawn(ExplosionToSpawn(enemy_tf.translation.clone()));
                 scoreboard.score += 1;
             }
         }
@@ -317,54 +283,38 @@ fn enemy_laser_hit_player_system(
     laser_query: Query<(Entity, &Transform, &SpriteSize), (With<Laser>, With<FromEnemy>)>,
     player_query: Query<(Entity, &Transform, &SpriteSize), With<Player>>,
 ) {
-
     for(player_entity, mut player_invincible) in player_invincible_query.iter_mut() {
-        player_invincible.time_left -= time.delta_seconds();
-
+        player_invincible.time_left -= time.delta_secs();
         if player_invincible.time_left <= 0. {
             commands.entity(player_entity).remove::<PlayerInvincible>();
         }
     }
 
-    if let Ok((player_entity, player_tf, player_size)) = player_query.get_single() {
-        let player_scale = Vec2::from(player_tf.scale.xy());
-
+    if let Ok((player_entity, player_tf, player_size)) = player_query.single() {
+        let player_scale = player_tf.scale.xy();
         for (laser_entity, laser_tf, laser_size) in laser_query.iter() {
-            let laser_scale = Vec2::from(laser_tf.scale.xy());
-
-            // si el laser colisiona con el jugador
-            let collision = collide(
-                laser_tf.translation,
-                laser_size.0 * laser_scale,
-                player_tf.translation,
-                player_size.0 * player_scale,
-            );
-
-            // si colisiona, eliminar el laser y el jugador
-            if let Some(_) = collision {
-
-                // verificar si el jugador es invencible antes de realizar acciones
+            let laser_scale = laser_tf.scale.xy();
+            if let Some(_) = collide(laser_tf.translation, laser_size.0 * laser_scale, player_tf.translation, player_size.0 * player_scale) {
                 if player_invincible_query.get(player_entity).is_err() {
-                    // si el jugador no es invencible, realizar acciones normales
-                    // remover el jugador
                     commands.entity(player_entity).despawn();
-                    player_state.shot(time.elapsed_seconds_f64());
-
-                    // remover el laser
+                    player_state.shot(time.elapsed_secs_f64());
                     commands.entity(laser_entity).despawn();
-
-                    // iniciar la animacion de explosion
-                    commands
-                        .spawn(ExplosionToSpawn(player_tf.translation.clone()));
-
+                    commands.spawn(ExplosionToSpawn(player_tf.translation.clone()));
                     break;
-
                 } else {
-                    // si el jugador es invencible, solo eliminar el laser
                     commands.entity(laser_entity).despawn();
                 }
             }
         }
+    }
+}
+
+fn close_on_esc(
+    mut exit: MessageWriter<AppExit>,
+    input: Res<ButtonInput<KeyCode>>,
+) {
+    if input.just_pressed(KeyCode::Escape) {
+        exit.write(AppExit::Success);
     }
 }
 
@@ -375,26 +325,22 @@ fn explosion_to_spawn_system(
     sound: Res<ExplosionSound>,
 ) {
     for (explosion_spawn_entity, explosion_to_spawn) in query.iter() {
-        // crear la entidad de explosion
-        commands
-            .spawn(SpriteSheetBundle {
-                texture_atlas: game_texture.explosion.clone(),
-                transform: Transform {
-                    translation: explosion_to_spawn.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
-            .insert(Explosion)
-            .insert(ExplosionTimer::default());
+        commands.spawn((
+            Sprite {
+                image: game_texture.explosion_image.clone(),
+                texture_atlas: Some(TextureAtlas {
+                    layout: game_texture.explosion.clone(),
+                    index: 0,
+                }),
+                ..default()
+            },
+            Transform::from_translation(explosion_to_spawn.0),
+        )).insert(Explosion).insert(ExplosionTimer::default());
 
-        commands.spawn(AudioBundle {
-            source: sound.0.clone(),
-            // auto-despawn al terminar de reproducir el sonido
-            settings: PlaybackSettings::DESPAWN,
-        });
-
-        // despawnear la entidad de explosion_to_spawn
+        commands.spawn((
+            AudioPlayer(sound.0.clone()),
+            PlaybackSettings::DESPAWN,
+        ));
         commands.entity(explosion_spawn_entity).despawn();
     }
 }
@@ -402,24 +348,26 @@ fn explosion_to_spawn_system(
 fn explosion_animation_system(
     mut commands: Commands,
     time: Res<Time>,
-    mut query: Query<(Entity, &mut ExplosionTimer, &mut TextureAtlasSprite), With<Explosion>>,
+    mut query: Query<(Entity, &mut ExplosionTimer, &mut Sprite), With<Explosion>>,
 ) {
     for (entity, mut timer, mut sprite) in query.iter_mut() {
         timer.0.tick(time.delta());
-        if timer.0.finished() {
-            sprite.index += 1; // mover al siguiente frame
-            if sprite.index >= EXPLOSION_LEN {
-                commands.entity(entity).despawn();
+        if timer.0.just_finished() {
+            if let Some(atlas) = &mut sprite.texture_atlas {
+                atlas.index += 1;
+                if atlas.index >= EXPLOSION_LEN {
+                    commands.entity(entity).despawn();
+                }
             }
         }
     }
 }
 
-// sistema de puntuación
 fn update_scoreboard_system(
     scoreboard: Res<Scoreboard>,
-    mut query: Query<&mut Text>,
+    mut query: Query<&mut TextSpan, With<ScoreText>>,
 ) {
-    let mut text = query.single_mut();
-    text.sections[1].value = scoreboard.score.to_string();
+    if let Ok(mut span) = query.single_mut() {
+        **span = scoreboard.score.to_string();
+    }
 }
